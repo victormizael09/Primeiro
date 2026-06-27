@@ -1,0 +1,58 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // Global safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Helper functions
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+    
+    function isValidGeneration(data) {
+      return data.keys().hasAll(['userId', 'topic', 'content', 'type', 'platform', 'tone', 'language', 'isFavorite', 'createdAt']) &&
+             data.userId is string && data.userId.size() > 0 &&
+             data.topic is string &&
+             data.content is string &&
+             data.type is string &&
+             data.platform is string &&
+             data.tone is string &&
+             data.language is string &&
+             data.isFavorite is bool &&
+             (!data.keys().hasAny(['scriptType']) || data.scriptType is string) &&
+             data.userId == request.auth.uid; // Identity Integrity
+    }
+
+    match /generations/{generationId} {
+      allow read, list: if isOwner(resource.data.userId);
+      
+      allow create: if isSignedIn() &&
+                    isValidGeneration(incoming()) &&
+                    incoming().createdAt == request.time &&
+                    (incoming().keys().size() == 9 || incoming().keys().size() == 10);
+
+      allow update: if isOwner(existing().userId) && 
+                    // Only allow updating the isFavorite field
+                    incoming().diff(existing()).affectedKeys().hasOnly(['isFavorite']) &&
+                    incoming().isFavorite is bool &&
+                    incoming().userId == existing().userId; // Immutability
+
+      allow delete: if isOwner(existing().userId);
+    }
+  }
+}
